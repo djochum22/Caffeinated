@@ -459,6 +459,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         brew.onChange = { [weak self] in self?.refreshStatusButton() }
         refreshStatusButton()
+
+        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(statusItemResized(_:)),
+                                                   name: name, object: statusItem.button?.window)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -497,6 +502,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = ""
         }
         button.toolTip = on ? "Caffeinated — \(brew.activeName ?? "brewing")" : "Caffeinated — sleep allowed"
+    }
+
+    /// The status button changes width when the countdown appears or disappears; AppKit doesn't
+    /// move an open popover with it, so it ends up off-center (e.g. after Stop Brewing).
+    /// Re-anchor whenever the status item's window resizes or moves (it does both, separately).
+    @objc private func statusItemResized(_ note: Notification) {
+        guard popover.isShown, let button = statusItem.button else { return }
+        popover.positioningRect = button.bounds
     }
 }
 
