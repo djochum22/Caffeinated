@@ -436,9 +436,24 @@ struct ContentView: View {
 // MARK: - App delegate (status item + popover)
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    /// Invisible window placed over the cup while the popover is open. The popover is anchored to
+    /// it rather than to the status button: the button changes width when the menu bar countdown
+    /// appears or disappears, and AppKit then jumps an attached popover around (first to a stale
+    /// spot, then to the new one). A fixed anchor keeps the popover perfectly still.
+    private lazy var anchorWindow: NSWindow = {
+        let w = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.hasShadow = false
+        w.ignoresMouseEvents = true
+        w.isReleasedWhenClosed = false
+        w.level = .statusBar
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        return w
+    }()
     private let brew = BrewController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -451,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         let host = NSHostingController(rootView: ContentView(brew: brew))
         // Let SwiftUI drive the popover size. Without this the popover is placed at a default
         // 320×320 and then grows upward past the menu bar once the real content lays out.
@@ -459,11 +475,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         brew.onChange = { [weak self] in self?.refreshStatusButton() }
         refreshStatusButton()
-
-        for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(statusItemResized(_:)),
-                                                   name: name, object: statusItem.button?.window)
-        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -479,9 +490,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 view.layoutSubtreeIfNeeded()
                 popover.contentSize = view.fittingSize // real size before positioning
             }
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            if let buttonWindow = sender.window, let anchor = anchorWindow.contentView {
+                anchorWindow.setFrame(buttonWindow.convertToScreen(sender.convert(sender.bounds, to: nil)), display: false)
+                anchorWindow.orderFront(nil)
+                popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+            } else {
+                popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            }
+            sender.highlight(true)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        anchorWindow.orderOut(nil)
+        statusItem.button?.highlight(false)
     }
 
     private func refreshStatusButton() {
@@ -502,14 +525,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = ""
         }
         button.toolTip = on ? "Caffeinated — \(brew.activeName ?? "brewing")" : "Caffeinated — sleep allowed"
-    }
-
-    /// The status button changes width when the countdown appears or disappears; AppKit doesn't
-    /// move an open popover with it, so it ends up off-center (e.g. after Stop Brewing).
-    /// Re-anchor whenever the status item's window resizes or moves (it does both, separately).
-    @objc private func statusItemResized(_ note: Notification) {
-        guard popover.isShown, let button = statusItem.button else { return }
-        popover.positioningRect = button.bounds
     }
 }
 
